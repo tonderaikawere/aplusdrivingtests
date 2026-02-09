@@ -1,0 +1,129 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() &&
+        (exists(/databases/$(database)/documents/admin/$(request.auth.uid)) ||
+         exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isSelf(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function hasStudentAccess() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/students/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/students/$(request.auth.uid)).data.access_locked != true &&
+        get(/databases/$(database)/documents/students/$(request.auth.uid)).data.access_activated == true &&
+        get(/databases/$(database)/documents/students/$(request.auth.uid)).data.access_expires_at > request.time;
+    }
+
+    match /admin/{userId} {
+      allow read, write: if isAdmin() || isSelf(userId);
+    }
+
+    match /admins/{userId} {
+      allow read, write: if isAdmin() || isSelf(userId);
+    }
+
+    match /students/{userId} {
+      allow read: if isAdmin() || isSelf(userId);
+
+      // Students can create their own profile document on first sign-up.
+      allow create: if isSelf(userId)
+        && request.resource.data.role == 'student'
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email;
+
+      // Admin can manage everything.
+      allow update, delete: if isAdmin();
+
+      // Students can only activate access by attaching a valid access code.
+      // All other profile edits should go through admin.
+      allow update: if isSelf(userId)
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly(['access_activated', 'access_code_ref', 'access_activated_at'])
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.emailLower == resource.data.emailLower
+        && request.resource.data.access_expires_at == resource.data.access_expires_at
+        && request.resource.data.access_locked == resource.data.access_locked
+        && resource.data.access_activated != true
+        && request.resource.data.access_activated == true
+        && request.resource.data.access_code_ref is string
+        && exists(/databases/$(database)/documents/access_codes/$(request.resource.data.access_code_ref))
+        && get(/databases/$(database)/documents/access_codes/$(request.resource.data.access_code_ref)).data.student_uid == request.auth.uid
+        && get(/databases/$(database)/documents/access_codes/$(request.resource.data.access_code_ref)).data.locked != true
+        && get(/databases/$(database)/documents/access_codes/$(request.resource.data.access_code_ref)).data.expires_at > request.time;
+    }
+
+    match /student/{userId} {
+      allow read, write: if isAdmin() || isSelf(userId);
+    }
+
+    match /access_codes/{code} {
+      allow read: if isAdmin() || (signedIn() && resource.data.student_uid == request.auth.uid);
+      allow write: if isAdmin();
+    }
+
+    // Shared content (students can read, only admins can write)
+    match /study_materials/{docId} {
+      allow read: if isAdmin() || hasStudentAccess();
+      allow write: if isAdmin();
+    }
+
+    match /tests/{docId} {
+      allow read: if isAdmin() || hasStudentAccess();
+      allow write: if isAdmin();
+    }
+
+    match /video_tutorials/{docId} {
+      allow read: if isAdmin() || hasStudentAccess();
+      allow write: if isAdmin();
+    }
+
+    match /images_diagrams/{docId} {
+      allow read: if isAdmin() || hasStudentAccess();
+      allow write: if isAdmin();
+    }
+
+    // Student-owned data
+    match /test_attempts/{docId} {
+      allow read, write: if isAdmin() || (signedIn() && request.resource.data.student_id == request.auth.uid);
+    }
+
+    match /test_attempt_answers/{docId} {
+      allow read, write: if isAdmin() || (signedIn() && request.resource.data.student_id == request.auth.uid);
+    }
+
+    match /notes/{docId} {
+      allow read, write: if isAdmin() || (signedIn() && request.resource.data.student_id == request.auth.uid);
+    }
+
+    match /progress/{docId} {
+      allow read, write: if isAdmin() || (signedIn() && request.resource.data.student_id == request.auth.uid);
+    }
+
+    match /study_sessions/{docId} {
+      allow read, write: if isAdmin() || (signedIn() && request.resource.data.student_id == request.auth.uid);
+    }
+
+    match /video_sessions/{docId} {
+      allow read, write: if isAdmin() || (signedIn() && request.resource.data.student_id == request.auth.uid);
+    }
+
+    match /activity_events/{docId} {
+      allow read: if isAdmin();
+      allow write: if signedIn();
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

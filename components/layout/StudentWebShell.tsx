@@ -1,0 +1,330 @@
+import React, { useMemo, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
+import { usePathname, useRouter } from 'expo-router';
+import { colors, spacing, typography } from '@/constants/theme';
+import { useAuth } from '@/template';
+import { useResponsive } from '@/components/useResponsive';
+
+type NavItem = {
+  key: string;
+  label: string;
+  icon: keyof typeof MaterialIcons.glyphMap;
+  href: string;
+};
+
+export function StudentWebShell({ title, children }: { title: string; children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { user } = useAuth();
+  const { isDashboard } = useResponsive();
+  const [query, setQuery] = useState('');
+  const [collapsed, setCollapsed] = useState(() => {
+    if (Platform.OS !== 'web') return false;
+    try {
+      return globalThis?.localStorage?.getItem('student_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const navItems: NavItem[] = useMemo(
+    () => [
+      { key: 'home', label: 'Home', icon: 'home', href: '/(student)/home' },
+      { key: 'study', label: 'Study', icon: 'book', href: '/(student)/study' },
+      { key: 'tests', label: 'Tests', icon: 'assignment', href: '/(student)/tests' },
+      { key: 'notes', label: 'Notes', icon: 'note', href: '/(student)/notes' },
+      { key: 'profile', label: 'Profile', icon: 'person', href: '/(student)/profile' },
+      { key: 'settings', label: 'Settings', icon: 'settings', href: '/(student)/settings' },
+    ],
+    []
+  );
+
+  if (Platform.OS !== 'web' || !isDashboard) {
+    return <>{children}</>;
+  }
+
+  const normalizePath = (p: string) => p.replace('/(student)', '').replace('/(admin)', '');
+
+  const isActiveHref = (href: string, key: string) => {
+    if (!pathname) return false;
+    const path = normalizePath(pathname);
+    const target = normalizePath(href);
+
+    if (path === target) return true;
+    if (path.startsWith(target + '/')) return true;
+
+    // Custom groupings for nested routes
+    if (key === 'tests') {
+      return path.startsWith('/test/');
+    }
+    if (key === 'study') {
+      return path.startsWith('/material/');
+    }
+    return false;
+  };
+
+  const initials = (user?.full_name || user?.username || user?.email || 'S')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((s) => s[0]?.toUpperCase())
+    .join('');
+
+  return (
+    <View style={styles.root}>
+      <View style={[styles.sidebar, collapsed && styles.sidebarCollapsed]}>
+        <View style={styles.brand}>
+          <View style={styles.brandIcon}>
+            <MaterialIcons name="school" size={22} color={colors.primary} />
+          </View>
+          {!collapsed && (
+            <View>
+              <Text style={styles.brandTitle}>Student</Text>
+              <Text style={styles.brandSubtitle}>A Plus</Text>
+            </View>
+          )}
+          <Pressable
+            onPress={() => {
+              setCollapsed((v) => {
+                const next = !v;
+                try {
+                  globalThis?.localStorage?.setItem('student_sidebar_collapsed', next ? '1' : '0');
+                } catch {}
+                return next;
+              });
+            }}
+            style={({ pressed }) => [styles.collapseBtn, pressed && { opacity: 0.85 }]}
+          >
+            <MaterialIcons name={collapsed ? 'chevron-right' : 'chevron-left'} size={20} color={colors.textMuted} />
+          </Pressable>
+        </View>
+
+        <View style={styles.nav}>
+          {navItems.map((item) => {
+            const active = isActiveHref(item.href, item.key);
+            return (
+              <Pressable
+                key={item.key}
+                onPress={() => router.push(item.href as any)}
+                style={({ pressed }) => [
+                  styles.navItem,
+                  collapsed && styles.navItemCollapsed,
+                  active && styles.navItemActive,
+                  pressed && { opacity: 0.9 },
+                ]}
+              >
+                <MaterialIcons name={item.icon as any} size={18} color={active ? colors.white : colors.textMuted} />
+                {!collapsed && <Text style={[styles.navLabel, active && styles.navLabelActive]}>{item.label}</Text>}
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      <View style={styles.main}>
+        <View style={styles.topbar}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.pageTitle}>{title}</Text>
+            <Text style={styles.pageSubtitle}>Your learning dashboard</Text>
+          </View>
+
+          <View style={styles.searchWrap}>
+            <MaterialIcons name="search" size={18} color={colors.textMuted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search"
+              placeholderTextColor={colors.textMuted}
+              style={styles.searchInput}
+            />
+          </View>
+
+          <View style={styles.profileChip}>
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{initials}</Text>
+            </View>
+            <View style={{ maxWidth: 220 }}>
+              <Text style={styles.profileName} numberOfLines={1}>
+                {user?.full_name || user?.username || 'Student'}
+              </Text>
+              <Text style={styles.profileEmail} numberOfLines={1}>
+                {user?.email || ''}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.content}>{children}</View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    flexDirection: 'row',
+    backgroundColor: colors.background,
+  },
+  sidebar: {
+    width: 260,
+    backgroundColor: colors.surface,
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+    padding: spacing.lg,
+  },
+  sidebarCollapsed: {
+    width: 76,
+    paddingHorizontal: spacing.sm,
+  },
+  brand: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginBottom: spacing.lg,
+  },
+  collapseBtn: {
+    marginLeft: 'auto',
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: `${colors.primary}12`,
+    borderWidth: 1,
+    borderColor: `${colors.primary}22`,
+  },
+  brandTitle: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  brandSubtitle: {
+    fontSize: typography.sizes.xs,
+    color: colors.textMuted,
+    marginTop: 2,
+  },
+  nav: {
+    gap: spacing.xs,
+  },
+  navItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    borderRadius: 12,
+  },
+  navItemCollapsed: {
+    justifyContent: 'center',
+    paddingHorizontal: 0,
+  },
+  navItemActive: {
+    backgroundColor: colors.primary,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderLeftWidth: 4,
+    borderLeftColor: colors.primary,
+  },
+  navLabel: {
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    fontWeight: typography.weights.semibold,
+  },
+  navLabelActive: {
+    color: colors.white,
+    fontWeight: typography.weights.bold,
+  },
+  main: {
+    flex: 1,
+    padding: spacing.lg,
+  },
+  topbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.md,
+    rowGap: spacing.md,
+    padding: spacing.lg,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginBottom: spacing.lg,
+  },
+  pageTitle: {
+    fontSize: typography.sizes.xl,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  pageSubtitle: {
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    width: 260,
+    minWidth: 220,
+    flexGrow: 1,
+  },
+  searchInput: {
+    flex: 1,
+    color: colors.textPrimary,
+    fontSize: typography.sizes.sm,
+    paddingVertical: 0,
+  },
+  profileChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingLeft: spacing.sm,
+    flexShrink: 1,
+  },
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    backgroundColor: `${colors.info}18`,
+    borderWidth: 1,
+    borderColor: `${colors.info}30`,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  profileName: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+  },
+  profileEmail: {
+    fontSize: typography.sizes.xs,
+    color: colors.textMuted,
+    marginTop: 2,
+  },
+  content: {
+    flex: 1,
+    borderRadius: 18,
+    overflow: 'visible',
+  },
+});
