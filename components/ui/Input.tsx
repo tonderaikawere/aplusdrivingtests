@@ -17,10 +17,13 @@ export const Input: React.FC<InputProps> = ({
   ...props
 }) => {
   const colors = useAppColors();
+  const hasLabel = typeof label === 'string' && label.trim().length > 0;
 
   return (
     <View style={[styles.container, containerStyle]}>
-      {label && <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>}
+      {hasLabel ? (
+        <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
+      ) : null}
       <TextInput
         style={[
           styles.input,

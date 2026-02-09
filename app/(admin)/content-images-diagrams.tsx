@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, View, Text, StyleSheet, ScrollView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Appbar } from 'react-native-paper';
@@ -16,6 +16,7 @@ import { resolveBuiltinAsset } from '@/constants/builtinAssets';
 export default function AdminContentImagesDiagramsScreen() {
   const router = useRouter();
   const isWeb = Platform.OS === 'web';
+  const scrollRef = useRef<ScrollView | null>(null);
 
   const [items, setItems] = useState<ImageDiagram[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,6 +54,7 @@ export default function AdminContentImagesDiagramsScreen() {
     setIsCreating(true);
     setEditingId(null);
     resetForm();
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const startEdit = (t: ImageDiagram) => {
@@ -62,6 +64,7 @@ export default function AdminContentImagesDiagramsScreen() {
     setDescription(t.description || '');
     setCategory(t.category || '');
     setImageUrl(t.image_url || '');
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const cancel = () => {
@@ -69,6 +72,7 @@ export default function AdminContentImagesDiagramsScreen() {
     setEditingId(null);
     resetForm();
     setShowBuiltinPicker(false);
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const canSubmit = useMemo(() => {
@@ -96,11 +100,25 @@ export default function AdminContentImagesDiagramsScreen() {
       cancel();
       await load();
     } catch (e: any) {
-      Alert.alert('Failed', e?.message || 'Could not save item');
+      const msg = e?.message || 'Could not save item';
+      if (isWeb && typeof window !== 'undefined') window.alert(msg);
+      else Alert.alert('Failed', msg);
     }
   };
 
   const confirmDelete = (t: ImageDiagram) => {
+    if (isWeb) {
+      const ok = typeof window !== 'undefined' ? window.confirm(`Delete item?\n\n${t.title}`) : true;
+      if (!ok) return;
+      deleteImageDiagram(t.id)
+        .then(load)
+        .catch((e: any) => {
+          const msg = e?.message || 'Could not delete item';
+          if (typeof window !== 'undefined') window.alert(msg);
+        });
+      return;
+    }
+
     Alert.alert('Delete item?', t.title, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -128,7 +146,7 @@ export default function AdminContentImagesDiagramsScreen() {
         </Appbar.Header>
       )}
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {isWeb && !(isCreating || editingId) && (
           <View style={{ marginBottom: spacing.lg }}>
             <Button title="Add image/diagram" onPress={startCreate} />
@@ -153,7 +171,7 @@ export default function AdminContentImagesDiagramsScreen() {
 
             {showBuiltinPicker && (
               <View style={styles.assetPicker}>
-                <View style={[styles.row, { marginTop: 0 }]}> 
+                <View style={[styles.row, { marginTop: 0 }]}>
                   <Text style={styles.assetTitle}>Built-in images</Text>
                   <View style={{ flex: 1 }} />
                   <Button title="Close" variant="outline" onPress={() => setShowBuiltinPicker(false)} />

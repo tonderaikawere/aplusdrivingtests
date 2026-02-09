@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Linking } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Linking, Platform } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Screen } from '@/components/layout/Screen';
 import { StudentWebShell } from '@/components/layout/StudentWebShell';
@@ -12,6 +12,7 @@ import { useRouter } from 'expo-router';
 export default function StudyScreen() {
   const router = useRouter();
   const { isDashboard } = useResponsive();
+  const isWebDashboard = Platform.OS === 'web' && isDashboard;
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
   const [loading, setLoading] = useState(true);
@@ -94,14 +95,8 @@ export default function StudyScreen() {
           </ScrollView>
         </View>
 
-        <ScrollView
-          style={styles.content}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
-          }
-        >
+        {isWebDashboard ? (
+          <View style={[styles.content, styles.scrollContent]}>
           <View style={styles.infoCard}>
             <MaterialIcons name="info-outline" size={20} color={colors.info} />
             <View style={{ flex: 1 }}>
@@ -170,7 +165,86 @@ export default function StudyScreen() {
               <Text style={styles.emptyText}>No study materials available</Text>
             </View>
           )}
-        </ScrollView>
+          </View>
+        ) : (
+          <ScrollView
+            style={styles.content}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.scrollContent}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
+            }
+          >
+            <View style={styles.infoCard}>
+              <MaterialIcons name="info-outline" size={20} color={colors.info} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.infoTitle}>Study tip</Text>
+                <Text style={styles.infoText}>
+                  Read the Highway Code topic first, then take a Practice Test and write short notes for the rules you
+                  miss.
+                </Text>
+                <View style={styles.infoLinksRow}>
+                  <Pressable
+                    onPress={() => Linking.openURL('https://aplusdrivingschoolzw.vercel.app/')}
+                    style={({ pressed }) => [styles.infoLinkBtn, pressed && { opacity: 0.85 }]}
+                  >
+                    <Text style={styles.infoLinkText}>A Plus Website</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => router.push('/(student)/video-tutorials' as any)}
+                    style={({ pressed }) => [styles.infoLinkBtn, pressed && { opacity: 0.85 }]}
+                  >
+                    <Text style={styles.infoLinkText}>Video Tutorials</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => router.push('/(student)/help-support' as any)}
+                    style={({ pressed }) => [styles.infoLinkBtn, pressed && { opacity: 0.85 }]}
+                  >
+                    <Text style={styles.infoLinkText}>Help & Support</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+
+            {materials.map((material) => (
+              <Pressable
+                key={material.id}
+                style={({ pressed }) => [
+                  styles.materialCard,
+                  pressed && styles.materialCardPressed,
+                ]}
+                onPress={() => router.push(`/(student)/material/${material.id}` as any)}
+              >
+                <View style={styles.materialHeader}>
+                  <View style={styles.materialIcon}>
+                    <MaterialIcons
+                      name={getCategoryIcon(material.category) as any}
+                      size={24}
+                      color={colors.primary}
+                    />
+                  </View>
+                  <View style={styles.materialInfo}>
+                    <Text style={styles.materialTitle}>{material.title}</Text>
+                    <Text style={styles.materialCategory}>
+                      {categories.find(c => c.id === material.category)?.label}
+                    </Text>
+                  </View>
+                  <MaterialIcons name="chevron-right" size={24} color={colors.textMuted} />
+                </View>
+                <Text style={styles.materialPreview} numberOfLines={2}>
+                  {material.content.split('\n').find(line => !line.startsWith('#') && line.trim())}
+                </Text>
+              </Pressable>
+            ))}
+
+            {materials.length === 0 && !loading && (
+              <View style={styles.emptyState}>
+                <MaterialIcons name="menu-book" size={64} color={colors.textMuted} />
+                <Text style={styles.emptyText}>No study materials available</Text>
+              </View>
+            )}
+          </ScrollView>
+        )}
       </View>
     </Screen>
   );

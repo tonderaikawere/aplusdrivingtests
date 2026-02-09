@@ -126,6 +126,15 @@ export default function StudentLayout() {
         }}
       />
       <Tabs.Screen
+        name="exercise"
+        options={{
+          title: 'Exercises',
+          tabBarIcon: ({ color, size }: { color: string; size: number }) => (
+            <MaterialIcons name="fitness-center" size={size} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="notes"
         options={{
           title: 'Notes',

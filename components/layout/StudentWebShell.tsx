@@ -33,6 +33,7 @@ export function StudentWebShell({ title, children }: { title: string; children: 
       { key: 'home', label: 'Home', icon: 'home', href: '/(student)/home' },
       { key: 'study', label: 'Study', icon: 'book', href: '/(student)/study' },
       { key: 'tests', label: 'Tests', icon: 'assignment', href: '/(student)/tests' },
+      { key: 'exercise', label: 'Exercises', icon: 'fitness-center', href: '/(student)/exercise' },
       { key: 'notes', label: 'Notes', icon: 'note', href: '/(student)/notes' },
       { key: 'profile', label: 'Profile', icon: 'person', href: '/(student)/profile' },
       { key: 'settings', label: 'Settings', icon: 'settings', href: '/(student)/settings' },
@@ -166,6 +167,9 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     backgroundColor: colors.background,
+    ...(Platform.OS === 'web'
+      ? ({ height: '100vh', maxHeight: '100vh', overflow: 'hidden' } as any)
+      : null),
   },
   sidebar: {
     width: 260,
@@ -246,6 +250,7 @@ const styles = StyleSheet.create({
   main: {
     flex: 1,
     padding: spacing.lg,
+    minHeight: 0,
   },
   topbar: {
     flexDirection: 'row',
@@ -325,6 +330,7 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     borderRadius: 18,
-    overflow: 'visible',
+    minHeight: 0,
+    ...(Platform.OS === 'web' ? ({ overflow: 'auto' } as any) : ({ overflow: 'visible' } as any)),
   },
 });

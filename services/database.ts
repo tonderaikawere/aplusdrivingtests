@@ -28,6 +28,7 @@ import {
   collection,
 } from 'firebase/firestore';
 import { db } from './firebaseConfig';
+import { getBadgeTitle } from '@/constants/badges';
 
 const COLLECTIONS = {
   studyMaterials: 'study_materials',
@@ -471,13 +472,141 @@ export const deleteStudyMaterial = async (id: string) => {
 
 // Tests
 export const getTests = async (testType?: 'practice' | 'exam') => {
-  const snap = await getDocs(query(collection(db, COLLECTIONS.tests), orderBy('order_index', 'asc')));
-  const all = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
+  let snap;
+  try {
+    snap = await getDocs(query(collection(db, COLLECTIONS.tests), orderBy('order_index', 'asc')));
+  } catch {
+    // Some environments can fail if order_index is missing or indexes are misconfigured.
+    // Fallback to an unordered fetch so the student app still works.
+    snap = await getDocs(collection(db, COLLECTIONS.tests));
+  }
+  // Ensure Firestore doc id always wins even if the document stores its own `id` field.
+  const all = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id }));
   const active = all.filter((t) => t.is_active !== false);
-  const filtered = testType ? active.filter((t) => t.test_type === testType) : active;
+  const filtered = testType
+    ? active.filter((t) => {
+        const rawType = typeof t.test_type === 'string' ? t.test_type.trim().toLowerCase() : '';
+        const timeLimitNum = typeof t.time_limit === 'number' ? t.time_limit : Number(t.time_limit);
+
+        // Default behavior:
+        // - If explicitly marked practice, treat as practice.
+        // - Otherwise treat as exam.
+        // This avoids accidentally hiding tests when admin did not set test_type/time_limit.
+        const effectiveType: 'practice' | 'exam' = rawType === 'practice' ? 'practice' : 'exam';
+
+        // If testType is exam, also accept "exam-like" tests with a time limit.
+        // (kept for backwards compatibility with older docs that did not store test_type)
+        if (testType === 'exam') {
+          if (effectiveType === 'exam') return true;
+          return Number.isFinite(timeLimitNum) && timeLimitNum > 0;
+        }
+
+        return effectiveType === testType;
+      })
+    : active;
   return filtered.map((t) => {
     const count = Array.isArray(t.questions) ? t.questions.length : 0;
     return { ...t, test_questions: [{ count }] };
+  });
+};
+
+const normalizeTestQuestions = (raw: any): TestQuestion[] => {
+  const pickText = (v: any) => {
+    if (typeof v === 'string') return v;
+    if (v && typeof v === 'object') {
+      if (typeof (v as any).text === 'string') return (v as any).text;
+      if (typeof (v as any).value === 'string') return (v as any).value;
+      if (typeof (v as any).label === 'string') return (v as any).label;
+      if (typeof (v as any).option === 'string') return (v as any).option;
+
+      for (const val of Object.values(v as any)) {
+        if (typeof val === 'string' && val.trim().length > 0) return val;
+      }
+    }
+    return '';
+  };
+
+  const letterToIndex = (v: string) => {
+    const t = String(v || '').trim().toUpperCase();
+    if (t === 'A') return 0;
+    if (t === 'B') return 1;
+    if (t === 'C') return 2;
+    if (t === 'D') return 3;
+    return 0;
+  };
+
+  const base: any[] = Array.isArray(raw) ? raw : [];
+  return base.map((q, idx) => {
+    const id = String(q?.id || q?.question_id || q?.questionId || `q-${idx + 1}`);
+
+    const question_text = String(
+      pickText(q?.question_text) ||
+        pickText(q?.questionText) ||
+        pickText(q?.question) ||
+        pickText(q?.text) ||
+        pickText(q?.prompt) ||
+        ''
+    );
+
+    const legacyOptions = [
+      q?.option_a,
+      q?.option_b,
+      q?.option_c,
+      q?.option_d,
+      q?.optionA,
+      q?.optionB,
+      q?.optionC,
+      q?.optionD,
+      q?.answer_a,
+      q?.answer_b,
+      q?.answer_c,
+      q?.answer_d,
+      q?.answerA,
+      q?.answerB,
+      q?.answerC,
+      q?.answerD,
+    ].filter((x) => typeof x === 'string' || typeof x === 'number');
+
+    const optionMap = q?.options_map || q?.optionsMap || q?.options_obj || q?.optionsObj || q?.options_object || q?.optionsObject;
+    const mapOptions =
+      optionMap && typeof optionMap === 'object' && !Array.isArray(optionMap)
+        ? Object.entries(optionMap)
+            .sort(([a], [b]) => String(a).localeCompare(String(b)))
+            .map(([, v]) => v)
+        : [];
+
+    const rawOptions =
+      (Array.isArray(q?.options) ? q.options : null) ||
+      (Array.isArray(q?.answers) ? q.answers : null) ||
+      (Array.isArray(q?.choices) ? q.choices : null) ||
+      (mapOptions.length ? mapOptions : null) ||
+      (legacyOptions.length ? legacyOptions : []) ||
+      [];
+
+    let options = rawOptions.map((o: any) => String(pickText(o) ?? '').trim());
+    options = options.slice(0, 3);
+
+    const rawCorrect = q?.correct_answer ?? q?.correctAnswer ?? q?.correctIndex ?? q?.correct_option ?? q?.correctOption;
+    const correct_answer =
+      typeof rawCorrect === 'number'
+        ? rawCorrect
+        : typeof rawCorrect === 'string'
+          ? /^\d+$/.test(rawCorrect.trim())
+            ? Number(rawCorrect.trim())
+            : letterToIndex(rawCorrect)
+          : 0;
+
+    const image_url = typeof q?.image_url === 'string' ? q.image_url : typeof q?.imageUrl === 'string' ? q.imageUrl : undefined;
+    const explanation = typeof q?.explanation === 'string' ? q.explanation : typeof q?.explain === 'string' ? q.explain : undefined;
+
+    return {
+      id,
+      question_text,
+      options,
+      correct_answer: Math.max(0, Math.min((options.length ? options.length - 1 : 0) as any, Number(correct_answer) || 0)),
+      image_url,
+      explanation,
+    } as TestQuestion;
   });
 };
 
@@ -497,14 +626,16 @@ export const getTestById = async (id: string) => {
     is_active: test.is_active,
     created_at: toIsoString(test.created_at),
     updated_at: toIsoString(test.updated_at),
-    questions: (test.questions || []) as TestQuestion[],
+    questions: normalizeTestQuestions(test.questions || []),
   } as Test;
 };
 
 export const upsertTest = async (test: Partial<Test> & Pick<Test, 'title' | 'description' | 'category' | 'passing_score'>) => {
   const now = new Date().toISOString();
+  const normalizedQuestions = normalizeTestQuestions(Array.isArray(test.questions) ? test.questions : []);
+  const docId = String(test.id || `test-${newId()}`);
   const toSave = {
-    id: test.id || `test-${newId()}`,
+    id: docId,
     title: test.title,
     description: test.description,
     category: test.category,
@@ -513,12 +644,12 @@ export const upsertTest = async (test: Partial<Test> & Pick<Test, 'title' | 'des
     test_type: test.test_type || (test.time_limit ? 'exam' : 'practice'),
     order_index: typeof test.order_index === 'number' ? test.order_index : (Number(test.order_index) || 0),
     is_active: test.is_active ?? true,
-    questions: Array.isArray(test.questions) ? test.questions : [],
+    questions: normalizedQuestions,
     created_at: test.created_at || now,
     updated_at: now,
   };
 
-  await setDoc(doc(db, COLLECTIONS.tests, toSave.id), stripUndefined(toSave) as any, { merge: true });
+  await setDoc(doc(db, COLLECTIONS.tests, docId), stripUndefined(toSave) as any, { merge: true });
   return toSave as Test;
 };
 
@@ -529,18 +660,27 @@ export const deleteTest = async (id: string) => {
 // Exercises
 export const getExercises = async () => {
   const snap = await getDocs(query(collection(db, COLLECTIONS.exercises), orderBy('order_index', 'asc')));
-  return snap.docs
-    .map((d) => ({ id: d.id, ...(d.data() as any) }))
+
+  const rows = snap.docs
+    .map((d) => {
+      const data: any = d.data() as any;
+      return { ...(data || {}), id: d.id };
+    })
     .filter((e) => e.is_active !== false)
     .map((e) => ({
       id: e.id,
       title: e.title,
       description: e.description,
+      image_url: e.image_url,
       order_index: e.order_index,
       is_active: e.is_active,
       created_at: toIsoString(e.created_at),
       updated_at: toIsoString(e.updated_at),
     })) as Exercise[];
+
+  const unique = new Map<string, Exercise>();
+  for (const r of rows) unique.set(r.id, r);
+  return Array.from(unique.values());
 };
 
 export const getExerciseById = async (id: string) => {
@@ -551,6 +691,7 @@ export const getExerciseById = async (id: string) => {
     id: snap.id,
     title: e.title,
     description: e.description,
+    image_url: e.image_url,
     order_index: e.order_index,
     is_active: e.is_active,
     created_at: toIsoString(e.created_at),
@@ -564,6 +705,7 @@ export const upsertExercise = async (exercise: Partial<Exercise> & Pick<Exercise
     id: exercise.id || `ex-${newId()}`,
     title: exercise.title,
     description: exercise.description,
+    image_url: exercise.image_url,
     order_index: typeof exercise.order_index === 'number' ? exercise.order_index : (Number(exercise.order_index) || 0),
     is_active: exercise.is_active ?? true,
     created_at: exercise.created_at || now,
@@ -580,15 +722,37 @@ export const deleteExercise = async (id: string) => {
 
 // Lessons
 export const getLessonsByExercise = async (exerciseId: string) => {
-  const snap = await getDocs(
-    query(
-      collection(db, COLLECTIONS.lessons),
-      where('exercise_id', '==', exerciseId),
-      orderBy('order_index', 'asc')
-    )
-  );
-  return snap.docs
-    .map((d) => ({ id: d.id, ...(d.data() as any) }))
+  let docs: Array<{ id: string; [key: string]: any }> = [];
+
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, COLLECTIONS.lessons),
+        where('exercise_id', '==', exerciseId),
+        orderBy('order_index', 'asc')
+      )
+    );
+    docs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
+  } catch (e: any) {
+    const msg = String(e?.message || e);
+    const needsIndex = msg.toLowerCase().includes('requires an index');
+
+    if (!needsIndex) throw e;
+
+    const snap = await getDocs(
+      query(collection(db, COLLECTIONS.lessons), where('exercise_id', '==', exerciseId))
+    );
+
+    docs = snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as any) }))
+      .sort((a, b) => {
+        const ao = typeof a.order_index === 'number' ? a.order_index : Number(a.order_index) || 0;
+        const bo = typeof b.order_index === 'number' ? b.order_index : Number(b.order_index) || 0;
+        return ao - bo;
+      });
+  }
+
+  return docs
     .filter((l) => l.is_active !== false)
     .map((l) => ({
       id: l.id,
@@ -855,9 +1019,22 @@ const recomputeAndPersistProgress = async (studentId: string): Promise<StudentPr
   const attemptsSnap = await getDocs(query(collection(db, COLLECTIONS.testAttempts), where('student_id', '==', studentId)));
   const mine = attemptsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
   const total = mine.length;
-  const passed = mine.filter((a) => !!a.passed).length;
+  const passedUniqueTestIds = new Set(
+    mine
+      .filter((a) => {
+        if (!a) return false;
+        const score = Number((a as any).score) || 0;
+        return !!(a as any).passed && score >= 80;
+      })
+      .map((a) => String((a as any).test_id || ''))
+      .filter((id) => id.length > 0)
+  );
+  const passed = passedUniqueTestIds.size;
   const avg = total ? mine.reduce((sum, a) => sum + (Number(a.score) || 0), 0) / total : 0;
   const now = new Date().toISOString();
+
+  const badge_level = Math.max(0, Math.min(16, passed));
+
   const progress: StudentProgress = {
     id: `progress-${studentId}`,
     student_id: studentId,
@@ -866,6 +1043,8 @@ const recomputeAndPersistProgress = async (studentId: string): Promise<StudentPr
     average_score: Number(avg.toFixed(2)),
     study_streak_days: 0,
     last_study_date: mine.length ? mine.sort((a, b) => new Date(b.completed_at).getTime() - new Date(a.completed_at).getTime())[0]?.completed_at : undefined,
+    badge_level,
+    badge_title: badge_level ? getBadgeTitle(badge_level) : undefined,
     updated_at: now,
   };
 

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, View, Text, StyleSheet, ScrollView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Appbar } from 'react-native-paper';
@@ -7,19 +7,19 @@ import { Screen } from '@/components/layout/Screen';
 import { AdminWebShell } from '@/components/layout/AdminWebShell';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { BundledImagePickerModal } from '@/components/ui/BundledImagePickerModal';
 import { colors, spacing, typography } from '@/constants/theme';
-import { deleteTest, getImagesDiagrams, getTests, upsertTest } from '@/services/database';
+import { deleteTest, getTestById, getTests, upsertTest } from '@/services/database';
 import { ImageDiagram, Question, Test } from '@/types';
-import { builtinAssetNames, toBuiltinAssetUrl } from '@/constants/builtinAssets';
 import { Image } from 'expo-image';
 import testImages from '@/constants/testImages';
 import { resolveBuiltinAsset } from '@/constants/builtinAssets';
-import { bundledImagePaths, resolveBundledImage, toBundledImageUrl } from '@/constants/bundledImages';
+import { resolveBundledImage } from '@/constants/bundledImages';
 
 const emptyQuestion = (): Question => ({
   id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
   question_text: '',
-  options: ['', '', '', ''],
+  options: ['', '', ''],
   correct_answer: 0,
   image_url: '',
   explanation: '',
@@ -28,6 +28,12 @@ const emptyQuestion = (): Question => ({
 export default function AdminContentPracticeTestsScreen() {
   const router = useRouter();
   const isWeb = Platform.OS === 'web';
+  const scrollRef = useRef<ScrollView | null>(null);
+
+  const levelTitle = (n: number) => {
+    if (n === 16) return 'Level 16 - Grand Master Driver Badge';
+    return `Level ${n}`;
+  };
 
   const [tests, setTests] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,9 +47,8 @@ export default function AdminContentPracticeTestsScreen() {
   const [passingScore, setPassingScore] = useState('75');
   const [timeLimit, setTimeLimit] = useState('');
   const [questions, setQuestions] = useState<Question[]>([emptyQuestion()]);
+  const [correctDraft, setCorrectDraft] = useState<Record<string, string>>({});
 
-  const [assets, setAssets] = useState<ImageDiagram[]>([]);
-  const [assetLoading, setAssetLoading] = useState(false);
   const [assetPickerForQuestionId, setAssetPickerForQuestionId] = useState<string | null>(null);
 
   const resetForm = () => {
@@ -54,18 +59,7 @@ export default function AdminContentPracticeTestsScreen() {
     setPassingScore('75');
     setTimeLimit('');
     setQuestions([emptyQuestion()]);
-  };
-
-  const loadAssets = async () => {
-    setAssetLoading(true);
-    try {
-      const data = await getImagesDiagrams();
-      setAssets(Array.isArray(data) ? (data as any) : []);
-    } catch {
-      setAssets([]);
-    } finally {
-      setAssetLoading(false);
-    }
+    setCorrectDraft({});
   };
 
   const load = async () => {
@@ -88,28 +82,46 @@ export default function AdminContentPracticeTestsScreen() {
     setIsCreating(true);
     setEditingId(null);
     resetForm();
+
+    const maxOrder = (tests || []).reduce((m: number, t: any) => Math.max(m, Number(t?.order_index) || 0), 0);
+    const nextOrder = Number.isFinite(maxOrder) ? maxOrder + 1 : (tests?.length || 0);
+    const nextLevel = Math.max(1, Math.min(16, nextOrder + 1));
+
+    setTitle(levelTitle(nextLevel));
+    setOrderIndex(String(nextOrder));
+    setPassingScore('80');
+    setTimeLimit('15');
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
-  const startEdit = (t: any) => {
-    setIsCreating(false);
+  const startEdit = (t: Test) => {
     setEditingId(t.id);
+    setIsCreating(false);
     setTitle(t.title || '');
     setDescription(t.description || '');
     setCategory((t.category as any) || 'vid_questions');
     setOrderIndex(String(t.order_index ?? 0));
     setPassingScore(String(t.passing_score ?? 75));
     setTimeLimit(t.time_limit ? String(t.time_limit) : '');
-    setQuestions(
-      Array.isArray(t.questions) && t.questions.length
-        ? (t.questions as any)
-        : [emptyQuestion()]
-    );
+    const qs = Array.isArray((t as any).questions) && (t as any).questions.length ? ((t as any).questions as any[]) : [emptyQuestion()];
+    setQuestions(qs as any);
+    setCorrectDraft(() => {
+      const letters = ['A', 'B', 'C'];
+      const next: Record<string, string> = {};
+      for (const q of qs) {
+        const idx = Math.max(0, Math.min(2, Number((q as any)?.correct_answer) || 0));
+        if ((q as any)?.id) next[String((q as any).id)] = letters[idx] || 'A';
+      }
+      return next;
+    });
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const cancel = () => {
     setIsCreating(false);
     setEditingId(null);
     resetForm();
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const canSubmit = useMemo(() => {
@@ -118,8 +130,11 @@ export default function AdminContentPracticeTestsScreen() {
     for (const q of questions) {
       if (!String(q.question_text || '').trim()) return false;
       const opts = Array.isArray(q.options) ? q.options : [];
-      if (opts.filter((o) => String(o || '').trim().length > 0).length < 2) return false;
-      if (typeof q.correct_answer !== 'number' || q.correct_answer < 0 || q.correct_answer >= opts.length) return false;
+      if (opts.map((o) => String(o ?? '').trim()).filter((o) => o.length > 0).length < 3) return false;
+
+      // correct_answer is a 0-based index into the stored `options` array.
+      const rawCorrect = Number(q.correct_answer);
+      if (!Number.isFinite(rawCorrect) || rawCorrect < 0 || rawCorrect > 3) return false;
     }
     return true;
   }, [title, description, questions]);
@@ -132,7 +147,7 @@ export default function AdminContentPracticeTestsScreen() {
     const tl = timeLimit.trim().length ? Number(timeLimit) : undefined;
 
     try {
-      await upsertTest({
+      const saved = await upsertTest({
         id: editingId || undefined,
         title: title.trim(),
         description: description.trim(),
@@ -142,16 +157,35 @@ export default function AdminContentPracticeTestsScreen() {
         time_limit: tl,
         questions: questions.map((q) => ({
           ...q,
-          options: (Array.isArray(q.options) ? q.options : []).map((o) => String(o ?? '')),
-          correct_answer: Number(q.correct_answer) || 0,
+          options: (Array.isArray(q.options) ? q.options : []).map((o) => String(o ?? '')).slice(0, 3),
+          correct_answer: Number.isFinite(Number(q.correct_answer)) ? Number(q.correct_answer) : 0,
           image_url: String((q as any).image_url || '').trim() || undefined,
           explanation: String((q as any).explanation || '').trim() || undefined,
         })),
       });
+
+      // Verify the write actually persisted by reading back the saved document.
+      const roundTrip = await getTestById(saved.id);
+      const expectedFirst = Number(questions?.[0]?.correct_answer ?? 0);
+      const actualFirst = Number(roundTrip?.questions?.[0]?.correct_answer ?? 0);
+      if (Number.isFinite(expectedFirst) && Number.isFinite(actualFirst) && expectedFirst !== actualFirst) {
+        throw new Error(`Saved but read-back mismatch (Q1 correct_answer expected ${expectedFirst} got ${actualFirst}).`);
+      }
+
       cancel();
       await load();
+
+      if (isWeb && typeof window !== 'undefined') {
+        window.alert('Saved to Firestore');
+      }
     } catch (e: any) {
-      Alert.alert('Failed', e?.message || 'Could not save test');
+      console.error('[admin][tests] upsertTest failed', e);
+      const msg = e?.message || e?.code || 'Could not save test';
+      if (isWeb && typeof window !== 'undefined') {
+        window.alert(String(msg));
+      } else {
+        Alert.alert('Failed', String(msg));
+      }
     }
   };
 
@@ -205,6 +239,18 @@ export default function AdminContentPracticeTestsScreen() {
   };
 
   const confirmDelete = (t: any) => {
+    if (isWeb) {
+      const ok = typeof window !== 'undefined' ? window.confirm(`Delete test?\n\n${t.title}`) : true;
+      if (!ok) return;
+      deleteTest(t.id)
+        .then(load)
+        .catch((e: any) => {
+          const msg = e?.message || 'Could not delete test';
+          if (typeof window !== 'undefined') window.alert(msg);
+        });
+      return;
+    }
+
     Alert.alert('Delete test?', t.title, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -232,7 +278,7 @@ export default function AdminContentPracticeTestsScreen() {
         </Appbar.Header>
       )}
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {isWeb && !(isCreating || editingId) && (
           <View style={{ marginBottom: spacing.lg }}>
             <Button title="Add test" onPress={startCreate} />
@@ -241,27 +287,33 @@ export default function AdminContentPracticeTestsScreen() {
         {(isCreating || editingId) && (
           <View style={styles.card}>
             <Text style={styles.title}>{isCreating ? 'Create test' : 'Edit test'}</Text>
-            <Input label="Title" placeholder="Enter title" value={title} onChangeText={setTitle} />
+            {!isCreating && <Input label="Title" placeholder="Enter title" value={title} onChangeText={setTitle} />}
             <Input label="Description" placeholder="Enter description" value={description} onChangeText={setDescription} />
-            <Input
-              label="Category"
-              placeholder="vid_questions"
-              value={category}
-              onChangeText={(v: string) => setCategory((v as any) || 'vid_questions')}
-              autoCapitalize="none"
-            />
-            <Input label="Order index" placeholder="0" value={orderIndex} onChangeText={setOrderIndex} keyboardType="numeric" />
-            <Input label="Passing score (%)" placeholder="75" value={passingScore} onChangeText={setPassingScore} keyboardType="numeric" />
-            <Input
-              label="Time limit (minutes) - leave empty for practice"
-              placeholder="15"
-              value={timeLimit}
-              onChangeText={setTimeLimit}
-              keyboardType="numeric"
-            />
+
+            {!isCreating && (
+              <Input
+                label="Category"
+                placeholder="vid_questions"
+                value={category}
+                onChangeText={(v: string) => setCategory((v as any) || 'vid_questions')}
+                autoCapitalize="none"
+              />
+            )}
+
+            {!isCreating && <Input label="Order index" placeholder="0" value={orderIndex} onChangeText={setOrderIndex} keyboardType="numeric" />}
+            {!isCreating && <Input label="Passing score (%)" placeholder="80" value={passingScore} onChangeText={setPassingScore} keyboardType="numeric" />}
+            {!isCreating && (
+              <Input
+                label="Time limit (minutes)"
+                placeholder="15"
+                value={timeLimit}
+                onChangeText={setTimeLimit}
+                keyboardType="numeric"
+              />
+            )}
 
             <View style={{ marginTop: spacing.md }}>
-              <View style={[styles.row, { marginBottom: spacing.sm }]}> 
+              <View style={[styles.row, { marginBottom: spacing.sm }]}>
                 <Text style={styles.sectionTitle}>Questions</Text>
                 <View style={{ flex: 1 }} />
                 <Button title="Add question" variant="outline" onPress={() => setQuestions((p) => [...p, emptyQuestion()])} />
@@ -290,10 +342,7 @@ export default function AdminContentPracticeTestsScreen() {
                     <Button
                       title={q.image_url ? 'Change image' : 'Add image'}
                       variant="outline"
-                      onPress={async () => {
-                        if (!assets.length) await loadAssets();
-                        setAssetPickerForQuestionId(q.id);
-                      }}
+                      onPress={() => setAssetPickerForQuestionId(q.id)}
                     />
                     {!!q.image_url && (
                       <Button
@@ -326,33 +375,59 @@ export default function AdminContentPracticeTestsScreen() {
                     label="Options"
                     placeholder="Option 1"
                     value={q.options?.[0] || ''}
-                    onChangeText={(v) => updateQuestion(q.id, { options: [v, q.options?.[1] || '', q.options?.[2] || '', q.options?.[3] || ''] })}
+                    onChangeText={(v) => updateQuestion(q.id, { options: [v, q.options?.[1] || '', q.options?.[2] || ''] })}
                   />
                   <Input
-                    label=""
                     placeholder="Option 2"
                     value={q.options?.[1] || ''}
-                    onChangeText={(v) => updateQuestion(q.id, { options: [q.options?.[0] || '', v, q.options?.[2] || '', q.options?.[3] || ''] })}
+                    onChangeText={(v) => updateQuestion(q.id, { options: [q.options?.[0] || '', v, q.options?.[2] || ''] })}
                   />
                   <Input
-                    label=""
                     placeholder="Option 3"
                     value={q.options?.[2] || ''}
-                    onChangeText={(v) => updateQuestion(q.id, { options: [q.options?.[0] || '', q.options?.[1] || '', v, q.options?.[3] || ''] })}
-                  />
-                  <Input
-                    label=""
-                    placeholder="Option 4"
-                    value={q.options?.[3] || ''}
-                    onChangeText={(v) => updateQuestion(q.id, { options: [q.options?.[0] || '', q.options?.[1] || '', q.options?.[2] || '', v] })}
+                    onChangeText={(v) => updateQuestion(q.id, { options: [q.options?.[0] || '', q.options?.[1] || '', v] })}
                   />
 
                   <Input
-                    label="Correct answer (0-3)"
-                    placeholder="0"
-                    value={String(q.correct_answer ?? 0)}
-                    onChangeText={(v) => updateQuestion(q.id, { correct_answer: Number(v) || 0 })}
-                    keyboardType="numeric"
+                    label="Correct answer (A-D or exact option text)"
+                    placeholder="A"
+                    value={(() => {
+                      const letters = ['A', 'B', 'C'];
+                      const n = Number(q.correct_answer);
+                      const idx = Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : 0;
+                      return correctDraft[q.id] ?? (letters[idx] || 'A');
+                    })()}
+                    onChangeText={(v) => {
+                      const raw = String(v ?? '').trim();
+                      setCorrectDraft((p) => ({ ...p, [q.id]: raw }));
+                      if (!raw) {
+                        updateQuestion(q.id, { correct_answer: 0 });
+                        return;
+                      }
+
+                      const upper = raw.toUpperCase();
+                      if (upper === 'A') return updateQuestion(q.id, { correct_answer: 0 });
+                      if (upper === 'B') return updateQuestion(q.id, { correct_answer: 1 });
+                      if (upper === 'C') return updateQuestion(q.id, { correct_answer: 2 });
+
+                      const parsed = Number(raw);
+                      if (Number.isFinite(parsed)) {
+                        const clamped = Math.max(0, Math.min(2, parsed));
+                        return updateQuestion(q.id, { correct_answer: clamped });
+                      }
+
+                      const opts = (Array.isArray(q.options) ? q.options : []).map((o) => String(o ?? '').trim());
+                      const matchIdx = opts.findIndex((o) => o.length > 0 && o.toLowerCase() === raw.toLowerCase());
+                      if (matchIdx >= 0) return updateQuestion(q.id, { correct_answer: matchIdx });
+
+                      // If they typed something else, don't change the value.
+                    }}
+                    onBlur={() => {
+                      const letters = ['A', 'B', 'C'];
+                      const n = Number(q.correct_answer);
+                      const idx = Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : 0;
+                      setCorrectDraft((p) => ({ ...p, [q.id]: letters[idx] || 'A' }));
+                    }}
                   />
 
                   <Input
@@ -374,81 +449,6 @@ export default function AdminContentPracticeTestsScreen() {
           </View>
         )}
 
-        {assetPickerForQuestionId && (
-          <View style={styles.assetPicker}>
-            <View style={[styles.row, { marginBottom: spacing.sm }]}>
-              <Text style={styles.assetTitle}>Select an image from Assets</Text>
-              <View style={{ flex: 1 }} />
-              <Button title="Close" variant="outline" onPress={() => setAssetPickerForQuestionId(null)} />
-            </View>
-            <Text style={styles.mutedText}>
-              {assetLoading ? 'Loading assets…' : assets.length ? `${assets.length} assets` : 'No assets found. Add some in Content -> Images & Diagrams.'}
-            </Text>
-            <ScrollView style={{ maxHeight: 320 }}>
-              {bundledImagePaths.map((path) => (
-                <Pressable
-                  key={`img-${path}`}
-                  onPress={() => {
-                    updateQuestion(assetPickerForQuestionId, { image_url: toBundledImageUrl(path) });
-                    setAssetPickerForQuestionId(null);
-                  }}
-                  style={({ pressed }) => [styles.assetRow, pressed && { opacity: 0.85 }]}
-                >
-                  <View style={styles.assetRowThumbWrap}>
-                    <Image source={resolveBundledImage(toBundledImageUrl(path)) as any} style={styles.assetRowThumb} contentFit="cover" />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.assetRowTitle}>{path}</Text>
-                    <Text style={styles.assetRowMeta} numberOfLines={1}>
-                      {toBundledImageUrl(path)}
-                    </Text>
-                  </View>
-                </Pressable>
-              ))}
-              {builtinAssetNames.map((name) => (
-                <Pressable
-                  key={`builtin-${name}`}
-                  onPress={() => {
-                    updateQuestion(assetPickerForQuestionId, { image_url: toBuiltinAssetUrl(name) });
-                    setAssetPickerForQuestionId(null);
-                  }}
-                  style={({ pressed }) => [styles.assetRow, pressed && { opacity: 0.85 }]}
-                >
-                  <View style={styles.assetRowThumbWrap}>
-                    <Image source={resolveBuiltinAsset(toBuiltinAssetUrl(name)) as any} style={styles.assetRowThumb} contentFit="cover" />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.assetRowTitle}>{name}</Text>
-                    <Text style={styles.assetRowMeta} numberOfLines={1}>
-                      {toBuiltinAssetUrl(name)}
-                    </Text>
-                  </View>
-                </Pressable>
-              ))}
-              {assets.map((a) => (
-                <Pressable
-                  key={a.id}
-                  onPress={() => {
-                    updateQuestion(assetPickerForQuestionId, { image_url: a.image_url });
-                    setAssetPickerForQuestionId(null);
-                  }}
-                  style={({ pressed }) => [styles.assetRow, pressed && { opacity: 0.85 }]}
-                >
-                  <View style={styles.assetRowThumbWrap}>
-                    <Image source={a.image_url.startsWith('asset://builtin/') ? (resolveBuiltinAsset(a.image_url) as any) : ({ uri: a.image_url } as any)} style={styles.assetRowThumb} contentFit="cover" />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.assetRowTitle}>{a.title}</Text>
-                    <Text style={styles.assetRowMeta} numberOfLines={1}>
-                      {a.image_url}
-                    </Text>
-                  </View>
-                </Pressable>
-              ))}
-            </ScrollView>
-          </View>
-        )}
-
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>All tests</Text>
           <Text style={styles.sectionSubtitle}>{loading ? 'Loading…' : `${tests.length} tests`}</Text>
@@ -459,7 +459,7 @@ export default function AdminContentPracticeTestsScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.itemTitle}>{t.title}</Text>
               <Text style={styles.itemMeta}>
-                Order: {t.order_index ?? 0} • {t.test_type || (t.time_limit ? 'exam' : 'practice')} • {t.category} •{' '}
+                Order: {t.order_index ?? 0} • {t.test_type || (t.time_limit ? 'exam' : 'practice')} • {t.category} • 
                 {t.test_questions?.[0]?.count ?? (t.questions?.length ?? 0)} questions
               </Text>
             </View>
@@ -498,6 +498,23 @@ export default function AdminContentPracticeTestsScreen() {
           </Pressable>
         ))}
       </ScrollView>
+
+      <BundledImagePickerModal
+        visible={!!assetPickerForQuestionId}
+        onClose={() => setAssetPickerForQuestionId(null)}
+        value={
+          assetPickerForQuestionId
+            ? (questions.find((q) => q.id === assetPickerForQuestionId)?.image_url as any)
+            : null
+        }
+        onSelect={(url) => {
+          if (assetPickerForQuestionId) {
+            updateQuestion(assetPickerForQuestionId, { image_url: url });
+          }
+          setAssetPickerForQuestionId(null);
+        }}
+        title="Select question image"
+      />
     </View>
   );
 
@@ -565,58 +582,12 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 180,
   },
-  assetPicker: {
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: spacing.lg,
-  },
-  assetTitle: {
-    fontSize: typography.sizes.md,
-    fontWeight: typography.weights.semibold,
-    color: colors.textPrimary,
-  },
-  assetRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.sm,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginTop: spacing.sm,
-    backgroundColor: colors.surface,
-  },
-  assetRowThumbWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  assetRowThumb: {
-    width: '100%',
-    height: '100%',
-  },
-  assetRowTitle: {
-    fontSize: typography.sizes.sm,
-    fontWeight: typography.weights.semibold,
-    color: colors.textPrimary,
-  },
-  assetRowMeta: {
-    fontSize: typography.sizes.xs,
-    color: colors.textMuted,
-    marginTop: 2,
-  },
   row: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: spacing.sm,
+    flexWrap: 'wrap',
+    alignItems: 'center',
     marginTop: spacing.sm,
   },
   sectionHeader: {

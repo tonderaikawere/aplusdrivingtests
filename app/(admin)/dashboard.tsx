@@ -376,6 +376,7 @@ const styles = StyleSheet.create({
     marginBottom: 0,
     flex: 1,
     minWidth: 320,
+    marginRight: spacing.lg,
   },
   sectionWebRight: {
     padding: 0,

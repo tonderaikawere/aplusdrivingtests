@@ -10,6 +10,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useColorScheme } from 'react-native';
+import { Platform } from 'react-native';
 
 
 export default function RootLayout() {
@@ -17,6 +18,24 @@ export default function RootLayout() {
   const [fontsLoaded] = useFonts({
     ...(MaterialIcons as any).font,
   });
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    if (process.env.NODE_ENV !== 'development') return;
+
+    const originalWarn = console.warn;
+    console.warn = (...args: any[]) => {
+      const first = args?.[0];
+      if (typeof first === 'string' && first.includes('props.pointerEvents is deprecated')) {
+        return;
+      }
+      originalWarn(...args);
+    };
+
+    return () => {
+      console.warn = originalWarn;
+    };
+  }, []);
 
   useEffect(() => {
     initBackend().catch((e) => {

@@ -8,6 +8,9 @@ import { Button } from '@/components/ui/Button';
 import { useResponsive } from '@/components/useResponsive';
 import { deleteExercise, deleteLesson, getExercises, getLessonsByExercise, upsertExercise, upsertLesson } from '@/services/database';
 import type { Exercise, Lesson } from '@/types';
+import { BundledImagePickerModal } from '@/components/ui/BundledImagePickerModal';
+import { resolveBundledImage } from '@/constants/bundledImages';
+import { Image } from 'expo-image';
 
 export default function AdminExerciseScreen() {
   const { isDashboard } = useResponsive();
@@ -25,7 +28,10 @@ export default function AdminExerciseScreen() {
 
   const [exerciseTitle, setExerciseTitle] = useState('');
   const [exerciseDescription, setExerciseDescription] = useState('');
+  const [exerciseImageUrl, setExerciseImageUrl] = useState<string | null>(null);
   const [editingExerciseId, setEditingExerciseId] = useState<string | null>(null);
+
+  const [exerciseImagePickerOpen, setExerciseImagePickerOpen] = useState(false);
 
   const [lessonTitle, setLessonTitle] = useState('');
   const [lessonContent, setLessonContent] = useState('');
@@ -66,12 +72,14 @@ export default function AdminExerciseScreen() {
     setEditingExerciseId(null);
     setExerciseTitle('');
     setExerciseDescription('');
+    setExerciseImageUrl(null);
   };
 
   const startEditExercise = (e: Exercise) => {
     setEditingExerciseId(e.id);
     setExerciseTitle(e.title || '');
     setExerciseDescription(e.description || '');
+    setExerciseImageUrl(e.image_url || null);
   };
 
   const saveExercise = async () => {
@@ -79,24 +87,47 @@ export default function AdminExerciseScreen() {
       Alert.alert('Missing title', 'Enter an exercise title');
       return;
     }
-    await upsertExercise({
-      id: editingExerciseId || undefined,
-      title: exerciseTitle.trim(),
-      description: exerciseDescription.trim() || undefined,
-    });
-    await loadExercises();
-    startCreateExercise();
+    try {
+      await upsertExercise({
+        id: editingExerciseId || undefined,
+        title: exerciseTitle.trim(),
+        description: exerciseDescription.trim() || undefined,
+        image_url: exerciseImageUrl || undefined,
+      });
+      await loadExercises();
+      startCreateExercise();
+    } catch (e: any) {
+      Alert.alert('Failed', e?.message || 'Could not save exercise');
+    }
   };
 
   const confirmDeleteExercise = (e: Exercise) => {
+    if (Platform.OS === 'web') {
+      const ok = typeof window !== 'undefined' ? window.confirm(`Delete exercise?\n\n${e.title || ''}`) : false;
+      if (!ok) return;
+      (async () => {
+        try {
+          await deleteExercise(e.id);
+          await loadExercises();
+        } catch (err: any) {
+          Alert.alert('Failed', err?.message || 'Could not delete exercise');
+        }
+      })();
+      return;
+    }
+
     Alert.alert('Delete exercise?', e.title, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          await deleteExercise(e.id);
-          await loadExercises();
+          try {
+            await deleteExercise(e.id);
+            await loadExercises();
+          } catch (err: any) {
+            Alert.alert('Failed', err?.message || 'Could not delete exercise');
+          }
         },
       },
     ]);
@@ -123,25 +154,47 @@ export default function AdminExerciseScreen() {
       Alert.alert('Missing title', 'Enter a lesson title');
       return;
     }
-    await upsertLesson({
-      id: editingLessonId || undefined,
-      exercise_id: selectedExerciseId,
-      title: lessonTitle.trim(),
-      content: lessonContent,
-    });
-    await loadLessons(selectedExerciseId);
-    startCreateLesson();
+    try {
+      await upsertLesson({
+        id: editingLessonId || undefined,
+        exercise_id: selectedExerciseId,
+        title: lessonTitle.trim(),
+        content: lessonContent,
+      });
+      await loadLessons(selectedExerciseId);
+      startCreateLesson();
+    } catch (e: any) {
+      Alert.alert('Failed', e?.message || 'Could not save lesson');
+    }
   };
 
   const confirmDeleteLesson = (l: Lesson) => {
+    if (Platform.OS === 'web') {
+      const ok = typeof window !== 'undefined' ? window.confirm(`Delete lesson?\n\n${l.title || ''}`) : false;
+      if (!ok) return;
+      (async () => {
+        try {
+          await deleteLesson(l.id);
+          if (selectedExerciseId) await loadLessons(selectedExerciseId);
+        } catch (err: any) {
+          Alert.alert('Failed', err?.message || 'Could not delete lesson');
+        }
+      })();
+      return;
+    }
+
     Alert.alert('Delete lesson?', l.title, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          await deleteLesson(l.id);
-          if (selectedExerciseId) await loadLessons(selectedExerciseId);
+          try {
+            await deleteLesson(l.id);
+            if (selectedExerciseId) await loadLessons(selectedExerciseId);
+          } catch (err: any) {
+            Alert.alert('Failed', err?.message || 'Could not delete lesson');
+          }
         },
       },
     ]);
@@ -163,6 +216,33 @@ export default function AdminExerciseScreen() {
         <Text style={styles.cardTitle}>{editingExerciseId ? 'Edit exercise' : 'Create exercise'}</Text>
         <Input label="Title" placeholder="e.g. Hill Start" value={exerciseTitle} onChangeText={setExerciseTitle} />
         <Input label="Description" placeholder="Optional" value={exerciseDescription} onChangeText={setExerciseDescription} />
+
+        <Text style={styles.label}>Exercise image</Text>
+        {exerciseImageUrl ? (
+          <View style={styles.imagePreviewWrap}>
+            <Image
+              source={resolveBundledImage(exerciseImageUrl) || { uri: exerciseImageUrl }}
+              style={styles.imagePreview}
+              contentFit="cover"
+            />
+          </View>
+        ) : (
+          <Text style={styles.muted}>No image selected</Text>
+        )}
+
+        <View style={styles.row}>
+          <Button
+            title={exerciseImageUrl ? 'Change image' : 'Add image'}
+            variant="outline"
+            onPress={() => setExerciseImagePickerOpen(true)}
+          />
+          {exerciseImageUrl ? (
+            <Button title="Remove" variant="outline" onPress={() => setExerciseImageUrl(null)} />
+          ) : (
+            <View style={{ flex: 1 }} />
+          )}
+        </View>
+
         <View style={styles.row}>
           <Button title="Clear" variant="outline" onPress={startCreateExercise} />
           <Button title="Save" onPress={saveExercise} />
@@ -241,15 +321,22 @@ export default function AdminExerciseScreen() {
             <View style={{ height: spacing.md }} />
             {lessons.length === 0 && <Text style={styles.muted}>No lessons yet</Text>}
             {lessons.map((l) => (
-              <Pressable key={l.id} style={({ pressed }) => [styles.lessonItem, pressed && { opacity: 0.9 }]} onPress={() => startEditLesson(l)}>
-                <View style={{ flex: 1, minWidth: 0 }}>
+              <View key={l.id} style={styles.lessonItem}>
+                <Pressable
+                  onPress={() => startEditLesson(l)}
+                  style={({ pressed }) => [{ flex: 1, minWidth: 0 }, pressed && { opacity: 0.9 }]}
+                >
                   <Text style={styles.itemTitle} numberOfLines={1}>{l.title}</Text>
                   <Text style={styles.itemMeta} numberOfLines={2}>{(l.content || '').trim() ? l.content : 'No content'}</Text>
-                </View>
-                <Pressable onPress={() => confirmDeleteLesson(l)} style={[styles.smallBtn, styles.smallBtnDanger]}>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => confirmDeleteLesson(l)}
+                  style={({ pressed }) => [styles.smallBtn, styles.smallBtnDanger, pressed && { opacity: 0.9 }]}
+                >
                   <Text style={[styles.smallBtnText, styles.smallBtnTextDanger]}>Delete</Text>
                 </Pressable>
-              </Pressable>
+              </View>
             ))}
           </>
         )}
@@ -260,6 +347,17 @@ export default function AdminExerciseScreen() {
   return (
     <Screen>
       {isWebDesktop ? <AdminWebShell title="Exercise" hideSearch>{content}</AdminWebShell> : content}
+
+      <BundledImagePickerModal
+        visible={exerciseImagePickerOpen}
+        onClose={() => setExerciseImagePickerOpen(false)}
+        value={exerciseImageUrl}
+        onSelect={(url) => {
+          setExerciseImageUrl(url);
+          setExerciseImagePickerOpen(false);
+        }}
+        title="Select exercise image"
+      />
     </Screen>
   );
 }
@@ -386,6 +484,18 @@ const styles = StyleSheet.create({
     fontSize: typography.sizes.sm,
     color: colors.textMuted,
     marginBottom: spacing.xs,
+  },
+  imagePreviewWrap: {
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    marginBottom: spacing.md,
+  },
+  imagePreview: {
+    width: '100%',
+    height: 160,
   },
   textAreaWrap: {
     borderWidth: 1,

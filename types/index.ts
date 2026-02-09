@@ -126,6 +126,7 @@ export interface Exercise {
   id: string;
   title: string;
   description?: string;
+  image_url?: string;
   order_index?: number;
   is_active?: boolean;
   created_at: string;
@@ -137,6 +138,7 @@ export interface Lesson {
   exercise_id: string;
   title: string;
   content: string;
+  image_url?: string;
   order_index?: number;
   is_active?: boolean;
   created_at: string;
@@ -174,6 +176,9 @@ export interface Progress {
   average_score: number;
   study_streak_days: number;
   last_study_date?: string;
+  badge_level?: number;
+  badge_title?: string;
+  badges?: string[];
   updated_at: string;
 }
 // Alias

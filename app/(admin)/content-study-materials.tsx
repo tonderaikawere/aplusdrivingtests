@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, View, Text, StyleSheet, ScrollView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Appbar } from 'react-native-paper';
@@ -13,6 +13,7 @@ import { StudyMaterial } from '@/types';
 export default function AdminContentStudyMaterialsScreen() {
   const router = useRouter();
   const isWeb = Platform.OS === 'web';
+  const scrollRef = useRef<ScrollView | null>(null);
 
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,7 +38,9 @@ export default function AdminContentStudyMaterialsScreen() {
       const data = await getStudyMaterials('all' as any);
       setMaterials(data);
     } catch (e: any) {
-      Alert.alert('Failed', e?.message || 'Could not load study materials');
+      const msg = e?.message || 'Could not load study materials';
+      if (isWeb && typeof window !== 'undefined') window.alert(msg);
+      else Alert.alert('Failed', msg);
     } finally {
       setLoading(false);
     }
@@ -51,6 +54,7 @@ export default function AdminContentStudyMaterialsScreen() {
     setIsCreating(true);
     setEditingId(null);
     resetForm();
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const startEdit = (m: StudyMaterial) => {
@@ -60,12 +64,14 @@ export default function AdminContentStudyMaterialsScreen() {
     setCategory(m.category);
     setOrderIndex(String(m.order_index ?? 0));
     setContent(m.content);
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const cancel = () => {
     setIsCreating(false);
     setEditingId(null);
     resetForm();
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const canSubmit = useMemo(() => {
@@ -86,11 +92,25 @@ export default function AdminContentStudyMaterialsScreen() {
       cancel();
       await load();
     } catch (e: any) {
-      Alert.alert('Failed', e?.message || 'Could not save study material');
+      const msg = e?.message || 'Could not save study material';
+      if (isWeb && typeof window !== 'undefined') window.alert(msg);
+      else Alert.alert('Failed', msg);
     }
   };
 
   const confirmDelete = (m: StudyMaterial) => {
+    if (isWeb) {
+      const ok = typeof window !== 'undefined' ? window.confirm(`Delete study material?\n\n${m.title}`) : true;
+      if (!ok) return;
+      deleteStudyMaterial(m.id)
+        .then(load)
+        .catch((e: any) => {
+          const msg = e?.message || 'Could not delete study material';
+          if (typeof window !== 'undefined') window.alert(msg);
+        });
+      return;
+    }
+
     Alert.alert('Delete study material?', m.title, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -130,7 +150,7 @@ export default function AdminContentStudyMaterialsScreen() {
         </Appbar.Header>
       )}
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {isWeb && !(isCreating || editingId) && (
           <View style={{ marginBottom: spacing.lg }}>
             <Button title="Add material" onPress={startCreate} />

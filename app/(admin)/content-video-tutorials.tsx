@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, View, Text, StyleSheet, ScrollView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Appbar } from 'react-native-paper';
@@ -13,6 +13,7 @@ import { VideoTutorial } from '@/types';
 export default function AdminContentVideoTutorialsScreen() {
   const router = useRouter();
   const isWeb = Platform.OS === 'web';
+  const scrollRef = useRef<ScrollView | null>(null);
 
   const [items, setItems] = useState<VideoTutorial[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,6 +50,7 @@ export default function AdminContentVideoTutorialsScreen() {
     setIsCreating(true);
     setEditingId(null);
     resetForm();
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const startEdit = (t: VideoTutorial) => {
@@ -58,12 +60,14 @@ export default function AdminContentVideoTutorialsScreen() {
     setDescription(t.description || '');
     setCategory(t.category || '');
     setUrl(t.url || '');
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const cancel = () => {
     setIsCreating(false);
     setEditingId(null);
     resetForm();
+    scrollRef.current?.scrollTo?.({ y: 0, animated: true } as any);
   };
 
   const canSubmit = useMemo(() => {
@@ -83,11 +87,25 @@ export default function AdminContentVideoTutorialsScreen() {
       cancel();
       await load();
     } catch (e: any) {
-      Alert.alert('Failed', e?.message || 'Could not save tutorial');
+      const msg = e?.message || 'Could not save tutorial';
+      if (isWeb && typeof window !== 'undefined') window.alert(msg);
+      else Alert.alert('Failed', msg);
     }
   };
 
   const confirmDelete = (t: VideoTutorial) => {
+    if (isWeb) {
+      const ok = typeof window !== 'undefined' ? window.confirm(`Delete tutorial?\n\n${t.title}`) : true;
+      if (!ok) return;
+      deleteVideoTutorial(t.id)
+        .then(load)
+        .catch((e: any) => {
+          const msg = e?.message || 'Could not delete tutorial';
+          if (typeof window !== 'undefined') window.alert(msg);
+        });
+      return;
+    }
+
     Alert.alert('Delete tutorial?', t.title, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -115,7 +133,7 @@ export default function AdminContentVideoTutorialsScreen() {
         </Appbar.Header>
       )}
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {isWeb && !(isCreating || editingId) && (
           <View style={{ marginBottom: spacing.lg }}>
             <Button title="Add tutorial" onPress={startCreate} />

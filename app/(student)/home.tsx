@@ -47,8 +47,9 @@ export default function StudentHomeScreen() {
   const quickActions = [
     { id: '1', title: 'Study Materials', subtitle: 'Highway Code, tips & guides', icon: 'book', route: '/(student)/study' },
     { id: '2', title: 'Take Test', subtitle: 'Practice or exam mode', icon: 'assignment', route: '/(student)/tests' },
-    { id: '3', title: 'My Notes', subtitle: 'Save what you learn', icon: 'note', route: '/(student)/notes' },
-    { id: '4', title: 'Progress', subtitle: 'Track your results', icon: 'trending-up', route: '/(student)/profile' },
+    { id: '3', title: 'Exercises', subtitle: 'Lessons & practice', icon: 'fitness-center', route: '/(student)/exercise' },
+    { id: '4', title: 'My Notes', subtitle: 'Save what you learn', icon: 'note', route: '/(student)/notes' },
+    { id: '5', title: 'Progress', subtitle: 'Track your results', icon: 'trending-up', route: '/(student)/profile' },
   ];
 
   const primaryActions = [

@@ -194,6 +194,9 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     backgroundColor: colors.background,
+    ...(Platform.OS === 'web'
+      ? ({ height: '100vh', maxHeight: '100vh', overflow: 'hidden' } as any)
+      : null),
   },
   sidebar: {
     width: 260,
@@ -274,6 +277,7 @@ const styles = StyleSheet.create({
   main: {
     flex: 1,
     padding: spacing.lg,
+    minHeight: 0,
   },
   topbar: {
     flexDirection: 'row',
@@ -353,6 +357,7 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     borderRadius: 18,
-    overflow: 'visible',
+    minHeight: 0,
+    ...(Platform.OS === 'web' ? ({ overflow: 'auto' } as any) : ({ overflow: 'visible' } as any)),
   },
 });

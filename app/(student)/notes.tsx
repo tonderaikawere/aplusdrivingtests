@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, RefreshControl, Platform } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuth, useAlert } from '@/template';
 import { Screen } from '@/components/layout/Screen';
@@ -16,6 +16,7 @@ export default function NotesScreen() {
   const { showAlert } = useAlert();
   const router = useRouter();
   const { isDashboard } = useResponsive();
+  const isWebDashboard = Platform.OS === 'web' && isDashboard;
   const [notes, setNotes] = useState<StudentNote[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [isCreating, setIsCreating] = useState(false);
@@ -100,6 +101,18 @@ export default function NotesScreen() {
   };
 
   const handleDeleteNote = (note: StudentNote) => {
+    if (Platform.OS === 'web') {
+      const ok = typeof window !== 'undefined' ? window.confirm('Delete this note?') : true;
+      if (!ok) return;
+      deleteNote(note.id)
+        .then(() => {
+          showAlert('Success', 'Note deleted successfully');
+          loadNotes();
+        })
+        .catch((error: any) => showAlert('Error', error.message || 'Failed to delete note'));
+      return;
+    }
+
     showAlert('Delete Note', 'Are you sure you want to delete this note?', [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -250,13 +263,8 @@ export default function NotesScreen() {
           </ScrollView>
         </View>
 
-        <ScrollView
-          style={styles.content}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
-          }
-        >
+        {isWebDashboard ? (
+          <View style={styles.content}>
           {notes.map((note) => (
             <View key={note.id} style={styles.noteCard}>
               <View style={styles.noteHeader}>
@@ -318,7 +326,78 @@ export default function NotesScreen() {
               </View>
             </View>
           )}
-        </ScrollView>
+          </View>
+        ) : (
+          <ScrollView
+            style={styles.content}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
+            }
+          >
+            {notes.map((note) => (
+              <View key={note.id} style={styles.noteCard}>
+                <View style={styles.noteHeader}>
+                  <View style={styles.noteInfo}>
+                    <Text style={styles.noteTitle}>{note.title}</Text>
+                    <Text style={styles.noteDate}>
+                      {new Date(note.updated_at).toLocaleDateString()}
+                    </Text>
+                  </View>
+                  <View style={styles.noteActions}>
+                    <Pressable
+                      onPress={() => handleEditNote(note)}
+                      style={styles.actionButton}
+                    >
+                      <MaterialIcons name="edit" size={20} color={colors.primary} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleDeleteNote(note)}
+                      style={styles.actionButton}
+                    >
+                      <MaterialIcons name="delete" size={20} color={colors.error} />
+                    </Pressable>
+                  </View>
+                </View>
+                {note.category && (
+                  <View style={styles.noteCategoryBadge}>
+                    <Text style={styles.noteCategoryText}>
+                      {categories.find(c => c.id === note.category)?.label}
+                    </Text>
+                  </View>
+                )}
+                <Text style={styles.noteContent} numberOfLines={3}>
+                  {note.content}
+                </Text>
+              </View>
+            ))}
+
+            {notes.length === 0 && (
+              <View style={styles.emptyState}>
+                <MaterialIcons name="note" size={64} color={colors.textMuted} />
+                <Text style={styles.emptyTitle}>No Notes Yet</Text>
+                <Text style={styles.emptyText}>
+                  Create your first note to start organizing your study materials
+                </Text>
+
+                <View style={styles.emptyLinksRow}>
+                  <Pressable
+                    onPress={() => router.push('/(student)/study' as any)}
+                    style={({ pressed }) => [styles.emptyLinkBtn, pressed && { opacity: 0.85 }]}
+                  >
+                    <Text style={styles.emptyLinkText}>Open Study</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => router.push('/(student)/tests' as any)}
+                    style={({ pressed }) => [styles.emptyLinkBtn, pressed && { opacity: 0.85 }]}
+                  >
+                    <Text style={styles.emptyLinkText}>Take a Test</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+          </ScrollView>
+        )}
       </View>
     </Screen>
   );
